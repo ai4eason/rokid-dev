@@ -4,10 +4,13 @@ import assert from 'node:assert/strict';
 import { createParser } from '../deepseek-assistant/lib/sse.js';
 import { stripMarkdown, splitSentences, shouldSend, isNewTopic } from '../deepseek-assistant/lib/speech-text.js';
 import { createFlow } from '../deepseek-assistant/lib/flow.js';
+import { createSpeechQueue } from '../deepseek-assistant/lib/speech-queue.js';
 
 let passed = 0;
+const pending = [];
 function test(name, fn) {
-  fn();
+  const r = fn();
+  if (r && typeof r.then === 'function') { pending.push(r.then(() => { passed += 1; console.log('ok -', name); })); return; }
   passed += 1;
   console.log('ok -', name);
 }
@@ -303,4 +306,82 @@ test('换个话题后也接着听', () => {
   assert.deepEqual(types(f.reduce({ type: 'spoken' })), ['startListening']);
 });
 
+// ---------- 播报队列 ----------
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 假合成：合成耗时 synthMs，音频时长 durMs；播放器按真实时间推进 currentTime，播完不会自己变 paused
+function fakeTts(log, { synthMs = 30, durMs = 60 } = {}) {
+  return {
+    synthesize: async (text) => {
+      log.push(`合成开始:${text}`);
+      await wait(synthMs);
+      return { text, finished: Promise.resolve({ duration: durMs / 1000 }), abort() { log.push(`取消合成:${text}`); } };
+    },
+    makePlayer: (task) => {
+      let t0 = 0;
+      return {
+        paused: true,
+        play() { t0 = Date.now(); this.paused = false; log.push(`播放:${task.text}`); },
+        get currentTime() { return t0 ? (Date.now() - t0) / 1000 : 0; },
+        stop() { log.push(`停:${task.text}`); },
+        destroy() {},
+      };
+    },
+  };
+}
+
+test('播报：按真实音频时长等，不按字数估（句间没有长停顿）', async () => {
+  const log = [];
+  let idle = 0;
+  const q = createSpeechQueue({ ...fakeTts(log, { durMs: 60 }), onIdle: () => { idle += 1; } });
+  const t0 = Date.now();
+  q.enqueue('第一句很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长。');
+  q.enqueue('第二句。');
+  while (!idle) await wait(5);
+  const ms = Date.now() - t0;
+  assert.ok(ms < 400, `两句共用了 ${ms}ms，按字数估会超过 7 秒`);
+  assert.deepEqual(log.filter((x) => x.startsWith('播放')), ['播放:第一句很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长。', '播放:第二句。']);
+});
+
+test('播报：念当前句时就提前合成下一句', async () => {
+  const log = [];
+  let idle = 0;
+  const q = createSpeechQueue({ ...fakeTts(log, { synthMs: 40, durMs: 100 }), onIdle: () => { idle += 1; } });
+  q.enqueue('一。');
+  q.enqueue('二。');
+  while (!idle) await wait(5);
+  assert.ok(log.indexOf('合成开始:二。') < log.indexOf('播放:二。'));
+  assert.ok(log.indexOf('合成开始:二。') < log.indexOf('播放:一。') + 2, '第二句的合成应在第一句播放期间开始');
+});
+
+test('播报：stop 清空队列、不触发念完', async () => {
+  const log = [];
+  let idle = 0;
+  const q = createSpeechQueue({ ...fakeTts(log, { durMs: 200 }), onIdle: () => { idle += 1; } });
+  q.enqueue('一。');
+  q.enqueue('二。');
+  await wait(60);
+  q.stop();
+  await wait(300);
+  assert.equal(idle, 0);
+  assert.equal(log.includes('播放:二。'), false);
+  assert.equal(q.busy, false);
+});
+
+test('播报：合成失败跳过这一句，继续下一句', async () => {
+  const log = [];
+  let idle = 0;
+  const tts = fakeTts(log);
+  const q = createSpeechQueue({
+    synthesize: async (text) => { if (text === '坏。') throw new Error('x'); return tts.synthesize(text); },
+    makePlayer: tts.makePlayer,
+    onIdle: () => { idle += 1; },
+  });
+  q.enqueue('坏。');
+  q.enqueue('好。');
+  while (!idle) await wait(5);
+  assert.deepEqual(log.filter((x) => x.startsWith('播放')), ['播放:好。']);
+});
+
+await Promise.all(pending);
 console.log(`\n全部通过：${passed} 项`);

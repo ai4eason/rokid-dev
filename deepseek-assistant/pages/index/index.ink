@@ -10,6 +10,7 @@
 import { RELAY_URL, RELAY_TOKEN } from '../../lib/config.js';
 import { createFlow } from '../../lib/flow.js';
 import { createParser } from '../../lib/sse.js';
+import { createSpeechQueue } from '../../lib/speech-queue.js';
 
 const ASK_TIMEOUT_MS = 130000;
 const SWIPE_CODES = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -49,7 +50,11 @@ export default {
 
   onLoad() {
     this.flow = createFlow();
-    this.speechQueue = [];
+    this.speech = createSpeechQueue({
+      synthesize: (text) => speechSynthesis.synthesize(new SpeechSynthesisUtterance(text)),
+      makePlayer: (task) => new SpeechAudioPlayer(task),
+      onIdle: () => this.dispatch({ type: 'spoken' }), // 全部念完
+    });
     this.debug = typeof SpeechRecognition === 'undefined';
     this.setData({ debug: this.debug });
     this.checkHealth();
@@ -138,7 +143,7 @@ export default {
       case 'sendConfirm': return this.post('/v1/confirm', { id: effect.id, approve: effect.approve });
       case 'startNavigation': return this.startNavigation(effect);
       case 'listenAfterSpeech':
-        if (!this.speaking && this.speechQueue.length === 0) setTimeout(() => this.dispatch({ type: 'spoken' }), 0);
+        if (!this.speech.busy) setTimeout(() => this.dispatch({ type: 'spoken' }), 0);
         return undefined;
       default: return undefined;
     }
@@ -187,6 +192,7 @@ export default {
   // ---------- 识别 ----------
   startListening() {
     this.stopSpeaking();
+    this.locationPromise = this.getLocation(); // 你说话的同时取位置，提问时不用再等
     if (this.debug) {
       const text = this.data.debugText;
       this.setData({ debugText: '' });
@@ -258,7 +264,8 @@ export default {
     this.abortAsk();
     const controller = new AbortController();
     this.askController = controller;
-    const location = await this.getLocation();
+    const location = await (this.locationPromise || this.getLocation());
+    this.locationPromise = null;
     if (controller.signal.aborted) return;
     const body = location ? { text, location } : { text };
     try {
@@ -299,48 +306,11 @@ export default {
 
   // ---------- 播报（逐句排队，单击可停） ----------
   enqueueSpeech(text) {
-    this.speechQueue.push(text);
-    if (!this.speaking) this.playNext();
-  },
-
-  async playNext() {
-    const text = this.speechQueue.shift();
-    if (text === undefined || this.unloaded) {
-      const wasSpeaking = this.speaking;
-      this.speaking = false;
-      if (wasSpeaking && !this.unloaded) this.dispatch({ type: 'spoken' }); // 全部念完
-      return;
-    }
-    this.speaking = true;
-    const token = (this.speechToken = (this.speechToken || 0) + 1);
-    try {
-      const task = await speechSynthesis.synthesize(new SpeechSynthesisUtterance(text));
-      if (token !== this.speechToken) { task.abort(); return; }
-      const player = new SpeechAudioPlayer(task);
-      this.player = player;
-      player.play();
-      await task.finished;
-      // 没有「播放结束」事件：等到播放器停下，或按字数估计的时长到了
-      const deadline = Date.now() + 1500 + text.length * 300;
-      while (token === this.speechToken && !player.paused && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 200));
-      }
-      player.destroy();
-      if (this.player === player) this.player = null;
-    } catch (e) {
-      // 合成失败就跳过这一句
-    }
-    if (token === this.speechToken) this.playNext();
+    if (!this.unloaded) this.speech.enqueue(text);
   },
 
   stopSpeaking() {
-    this.speechQueue = [];
-    this.speechToken = (this.speechToken || 0) + 1;
-    if (this.player) {
-      try { this.player.stop(); this.player.destroy(); } catch (e) { /* 已结束 */ }
-      this.player = null;
-    }
-    this.speaking = false;
+    if (this.speech) this.speech.stop();
   },
 
   // ---------- 导航 ----------
