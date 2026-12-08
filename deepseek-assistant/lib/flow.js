@@ -17,6 +17,8 @@ export function createFlow() {
       back: 'thinking',
       pending: '', // 还没念的半句
       streamed: '', // 流式收到的文字（已去 Markdown）
+      followUp: false, // 回答念完后要不要接着听
+      quiet: false, // 这次是自动开始听的：没说话就安静回待命
     },
     reduce(action) {
       return reduce(flow.state, action);
@@ -41,17 +43,28 @@ function overlap(spoken, full) {
   return 0;
 }
 
-function startListening(s) {
+const QUIET_HINT = '说「乐奇」或单击继续';
+
+function startListening(s, quiet = false) {
   s.mode = 'listening';
   s.status = '';
   s.error = '';
+  s.followUp = false;
+  s.quiet = quiet;
   return [{ type: 'startListening' }];
 }
 
 function interrupt(s) {
   s.mode = 'idle';
   s.pending = '';
+  s.followUp = false;
   return [{ type: 'stopSpeaking' }, { type: 'abortAsk' }];
+}
+
+// 回答完：等页面把话念完（spoken）再接着听
+function listenAfter(s) {
+  s.followUp = true;
+  return [{ type: 'listenAfterSpeech' }];
 }
 
 function reduce(s, a) {
@@ -59,6 +72,13 @@ function reduce(s, a) {
   const confirming = s.mode === 'confirming' || s.mode === 'navigating-confirm';
 
   switch (a.type) {
+    case 'open':
+      return s.mode === 'idle' ? startListening(s, true) : [];
+
+    case 'spoken':
+      if (!s.followUp || s.mode !== 'idle') return [];
+      return startListening(s, true);
+
     case 'wake':
       if (confirming || s.mode === 'listening') return [];
       if (busy) return [...interrupt(s), ...startListening(s)];
@@ -86,7 +106,7 @@ function reduce(s, a) {
       const text = String(a.text || '').trim();
       if (!shouldSend(text)) {
         s.mode = 'idle';
-        s.status = '没听清，再说一次';
+        s.status = s.quiet ? QUIET_HINT : '没听清，再说一次';
         return [];
       }
       if (isNewTopic(text)) {
@@ -94,7 +114,7 @@ function reduce(s, a) {
         s.question = '';
         s.answer = '';
         s.status = '已开始新话题';
-        return [{ type: 'newTopic' }, { type: 'speak', text: '好的，换个话题。' }];
+        return [{ type: 'newTopic' }, { type: 'speak', text: '好的，换个话题。' }, ...listenAfter(s)];
       }
       s.mode = 'thinking';
       s.question = text;
@@ -112,6 +132,7 @@ function reduce(s, a) {
       s.mode = 'error';
       s.error = a.message;
       s.pending = '';
+      s.followUp = false;
       return [{ type: 'speak', text: a.message }];
 
     default:
@@ -139,12 +160,13 @@ function onEvent(s, ev, now) {
       s.answer = ev.text;
       s.status = '';
       s.mode = 'idle';
-      return fx;
+      return [...fx, ...listenAfter(s)];
     }
     case 'error':
       s.mode = 'error';
       s.error = ev.message;
       s.pending = '';
+      s.followUp = false;
       return [{ type: 'speak', text: ev.message }];
     case 'confirm':
       s.back = s.answer ? 'answering' : 'thinking';

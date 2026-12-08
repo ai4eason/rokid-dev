@@ -209,3 +209,15 @@ async def test_client_disconnect_cancels_brain(tmp_path):
     async with client_for(app) as c:
         r = await c.post("/v1/ask", json={"text": "二"}, headers=AUTH)
     assert r.status_code == 200
+
+
+async def test_access_log_has_time_path_status_and_user_agent(tmp_path, caplog):
+    app = create_app(make_settings(tmp_path), FakeBrain())
+    with caplog.at_level("INFO", logger="relay.access"):
+        async with client_for(app) as c:
+            await c.get("/v1/health", headers={**AUTH, "User-Agent": "RokidGlasses/2"})
+    lines = [r.getMessage() for r in caplog.records if r.name == "relay.access"]
+    assert len(lines) == 1
+    assert "GET /v1/health 200" in lines[0]
+    assert "RokidGlasses/2" in lines[0]
+    assert TOKEN not in lines[0]  # 不记口令

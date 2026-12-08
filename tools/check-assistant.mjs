@@ -89,7 +89,7 @@ test('说换个话题只开新会话', () => {
   const f = createFlow();
   f.reduce({ type: 'tap' });
   const fx = f.reduce({ type: 'heard', text: '换个话题' });
-  assert.deepEqual(types(fx), ['newTopic', 'speak']);
+  assert.deepEqual(types(fx), ['newTopic', 'speak', 'listenAfterSpeech']);
   assert.equal(f.state.mode, 'idle');
 });
 
@@ -103,7 +103,7 @@ test('流式回答按句播报，done 用完整文字替换', () => {
     [{ type: 'speak', text: '有两家。' }]);
   assert.equal(f.state.mode, 'answering');
   const fx = f.reduce({ type: 'event', event: { type: 'done', text: '有**两家**。第一家近' } });
-  assert.deepEqual(fx, [{ type: 'speak', text: '第一家近' }]);
+  assert.deepEqual(fx, [{ type: 'speak', text: '第一家近' }, { type: 'listenAfterSpeech' }]);
   assert.equal(f.state.answer, '有**两家**。第一家近');
   assert.equal(f.state.mode, 'idle');
 });
@@ -113,7 +113,7 @@ test('没有流式文字时 done 整段播报', () => {
   f.reduce({ type: 'tap' });
   f.reduce({ type: 'heard', text: '你好' });
   assert.deepEqual(f.reduce({ type: 'event', event: { type: 'done', text: '你好。我在' } }),
-    [{ type: 'speak', text: '你好。' }, { type: 'speak', text: '我在' }]);
+    [{ type: 'speak', text: '你好。' }, { type: 'speak', text: '我在' }, { type: 'listenAfterSpeech' }]);
 });
 
 test('多步回答（先说「我查一下」再查工具）不会重复念', () => {
@@ -123,7 +123,7 @@ test('多步回答（先说「我查一下」再查工具）不会重复念', ()
   const a = f.reduce({ type: 'event', event: { type: 'delta', text: '我查一下。' } });
   const b = f.reduce({ type: 'event', event: { type: 'delta', text: '附近有两家。' } });
   const c = f.reduce({ type: 'event', event: { type: 'done', text: '附近有两家。' } });
-  assert.deepEqual([...a, ...b, ...c].map((e) => e.text), ['我查一下。', '附近有两家。']);
+  assert.deepEqual([...a, ...b, ...c].filter((e) => e.type === 'speak').map((e) => e.text), ['我查一下。', '附近有两家。']);
 });
 
 test('Harness 按步推整段（第二段带换行）也不重复念', () => {
@@ -133,7 +133,7 @@ test('Harness 按步推整段（第二段带换行）也不重复念', () => {
   const a = f.reduce({ type: 'event', event: { type: 'delta', text: '我查一下' } });
   const b = f.reduce({ type: 'event', event: { type: 'delta', text: '\n附近有两家。第一家近' } });
   const c = f.reduce({ type: 'event', event: { type: 'done', text: '附近有两家。第一家近' } });
-  assert.deepEqual([...a, ...b, ...c].map((e) => e.text), ['我查一下', '附近有两家。', '第一家近']);
+  assert.deepEqual([...a, ...b, ...c].filter((e) => e.type === 'speak').map((e) => e.text), ['我查一下', '附近有两家。', '第一家近']);
 });
 
 test('回答中单击打断', () => {
@@ -232,6 +232,75 @@ test('网络错误：显示原因，单击重新开始听', () => {
   assert.equal(f.state.mode, 'error');
   assert.equal(f.state.error, '连不上 Mac mini');
   assert.deepEqual(types(f.reduce({ type: 'tap' })), ['startListening']);
+});
+
+// ---------- 免按键：打开就听、答完接着听 ----------
+test('打开应用就开始听，没说话就安静回待命', () => {
+  const f = createFlow();
+  assert.deepEqual(types(f.reduce({ type: 'open' })), ['startListening']);
+  assert.equal(f.state.mode, 'listening');
+  assert.deepEqual(f.reduce({ type: 'heard', text: '' }), []);
+  assert.equal(f.state.mode, 'idle');
+  assert.equal(f.state.status, '说「乐奇」或单击继续');
+});
+
+test('回答念完后自动接着听（追问不用按键）', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  f.reduce({ type: 'heard', text: '附近咖啡' });
+  const fx = f.reduce({ type: 'event', event: { type: 'done', text: '有两家。' } });
+  assert.deepEqual(fx, [{ type: 'speak', text: '有两家。' }, { type: 'listenAfterSpeech' }]);
+  assert.equal(f.state.mode, 'idle');
+  assert.deepEqual(types(f.reduce({ type: 'spoken' })), ['startListening']);
+  assert.equal(f.state.mode, 'listening');
+  f.reduce({ type: 'heard', text: '' });
+  assert.equal(f.state.status, '说「乐奇」或单击继续');
+});
+
+test('只在回答完之后才接着听：回答中途念完一段不算', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  f.reduce({ type: 'heard', text: '附近咖啡' });
+  f.reduce({ type: 'event', event: { type: 'delta', text: '我查一下。' } });
+  assert.deepEqual(f.reduce({ type: 'spoken' }), []);
+  assert.equal(f.state.mode, 'answering');
+});
+
+test('答完还在念时单击：停下并马上听，念完事件不会再开一次', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  f.reduce({ type: 'heard', text: '讲个故事' });
+  f.reduce({ type: 'event', event: { type: 'done', text: '从前有座山。' } });
+  assert.deepEqual(types(f.reduce({ type: 'tap' })), ['startListening']); // 页面开始听时会先停掉播报
+  assert.equal(f.state.mode, 'listening');
+  assert.deepEqual(f.reduce({ type: 'spoken' }), []);
+});
+
+test('回答流式中途单击打断后，念完事件不会自己开始听', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  f.reduce({ type: 'heard', text: '讲个故事' });
+  f.reduce({ type: 'event', event: { type: 'delta', text: '从前有座山。' } });
+  assert.deepEqual(types(f.reduce({ type: 'tap' })), ['stopSpeaking', 'abortAsk']);
+  assert.deepEqual(f.reduce({ type: 'spoken' }), []);
+  assert.equal(f.state.mode, 'idle');
+});
+
+test('出错后不自动接着听', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  f.reduce({ type: 'heard', text: '你好' });
+  f.reduce({ type: 'netError', message: '连不上 Mac mini：timeout' });
+  assert.deepEqual(f.reduce({ type: 'spoken' }), []);
+  assert.equal(f.state.mode, 'error');
+});
+
+test('换个话题后也接着听', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  const fx = f.reduce({ type: 'heard', text: '换个话题' });
+  assert.deepEqual(types(fx), ['newTopic', 'speak', 'listenAfterSpeech']);
+  assert.deepEqual(types(f.reduce({ type: 'spoken' })), ['startListening']);
 });
 
 console.log(`\n全部通过：${passed} 项`);

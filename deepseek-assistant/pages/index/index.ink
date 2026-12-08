@@ -23,6 +23,11 @@ const MODE_HINT = {
   error: '单击重新提问',
 };
 
+function describe(e) {
+  if (!e) return '未知错误';
+  return e.message || e.name || String(e);
+}
+
 function authHeaders(extra) {
   return Object.assign({ Authorization: 'Bearer ' + RELAY_TOKEN }, extra || {});
 }
@@ -48,6 +53,11 @@ export default {
     this.debug = typeof SpeechRecognition === 'undefined';
     this.setData({ debug: this.debug });
     this.checkHealth();
+  },
+
+  // 第一帧出来后就开始听（像自带助手一样不用先按键）
+  onReady() {
+    this.dispatch({ type: 'open' });
   },
 
   onUnload() {
@@ -127,6 +137,9 @@ export default {
       case 'newTopic': return this.post('/v1/new-topic', {});
       case 'sendConfirm': return this.post('/v1/confirm', { id: effect.id, approve: effect.approve });
       case 'startNavigation': return this.startNavigation(effect);
+      case 'listenAfterSpeech':
+        if (!this.speaking && this.speechQueue.length === 0) setTimeout(() => this.dispatch({ type: 'spoken' }), 0);
+        return undefined;
       default: return undefined;
     }
   },
@@ -150,7 +163,7 @@ export default {
       await res.json();
       this.setConnection('● 已连接');
     } catch (e) {
-      this.setConnection('连不上 Mac mini');
+      this.setConnection('连不上 Mac mini：' + describe(e));
     }
   },
 
@@ -271,7 +284,7 @@ export default {
       }
       parser.end();
     } catch (e) {
-      if (!controller.signal.aborted) this.dispatch({ type: 'netError', message: '连不上 Mac mini' });
+      if (!controller.signal.aborted) this.dispatch({ type: 'netError', message: '连不上 Mac mini：' + describe(e) });
     } finally {
       if (this.askController === controller) this.askController = null;
     }
@@ -293,7 +306,9 @@ export default {
   async playNext() {
     const text = this.speechQueue.shift();
     if (text === undefined || this.unloaded) {
+      const wasSpeaking = this.speaking;
       this.speaking = false;
+      if (wasSpeaking && !this.unloaded) this.dispatch({ type: 'spoken' }); // 全部念完
       return;
     }
     this.speaking = true;

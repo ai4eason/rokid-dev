@@ -2,6 +2,8 @@
 import asyncio
 import contextlib
 import hmac
+import logging
+import time
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -37,8 +39,37 @@ class ConfirmBody(BaseModel):
     approve: bool
 
 
+_access = logging.getLogger("relay.access")
+
+
+class AccessLog:
+    """纯 ASGI 访问日志：方法、路径、状态码、耗时、User-Agent（不记口令），流式响应也不受影响。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        start = time.monotonic()
+        status = {"code": 0}
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            ua = dict(scope.get("headers") or []).get(b"user-agent", b"-").decode("latin-1")[:120]
+            _access.info("%s %s %s %dms ua=%s", scope["method"], scope["path"], status["code"],
+                         (time.monotonic() - start) * 1000, ua)
+
+
 def create_app(settings: Settings, brain: Brain) -> FastAPI:
     app = FastAPI(title="assistant-relay")
+    app.add_middleware(AccessLog)
     lock = asyncio.Lock()
     counter = DailyCounter(settings.state_dir / "daily.json", settings.daily_limit)
     expected = f"Bearer {settings.relay_token}".encode()
