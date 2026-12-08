@@ -1,0 +1,7 @@
+{
+  "name": "dodge-blocks",
+  "version": "1.0.0",
+  "description": "Rokid 眼镜上的三车道躲方块小游戏",
+  "main": "app.js",
+  "dependencies": {}
+}
