@@ -45,4 +45,4 @@ Rokid AI App → 设置 → 开发者选项 → AIUI → 更新眼镜资源包�
 
 ## 有开发线时
 
-`aix install ./dodge-blocks` 直接经 ADB 装到眼镜，可跳过 1～3 步（只在这副眼镜上有效）。二代眼镜要什么线还在核实。
+`aix install ./dodge-blocks` 直接经 ADB 装到眼镜，可跳过 1～3 步（只在这副眼镜上有效）。要专用开发线，二代能用哪根官方没说，见 `docs/开发线-调研.md`。
