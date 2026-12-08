@@ -5,6 +5,7 @@ import { createParser } from '../deepseek-assistant/lib/sse.js';
 import { stripMarkdown, splitSentences, shouldSend, isNewTopic } from '../deepseek-assistant/lib/speech-text.js';
 import { createFlow } from '../deepseek-assistant/lib/flow.js';
 import { createSpeechQueue } from '../deepseek-assistant/lib/speech-queue.js';
+import { pickRelay } from '../deepseek-assistant/lib/relay-pick.js';
 
 let passed = 0;
 const pending = [];
@@ -381,6 +382,43 @@ test('播报：合成失败跳过这一句，继续下一句', async () => {
   q.enqueue('好。');
   while (!idle) await wait(5);
   assert.deepEqual(log.filter((x) => x.startsWith('播放')), ['播放:好。']);
+});
+
+// ---------- 选中转站地址（局域网优先） ----------
+test('局域网连得上就用局域网，不再试公网', async () => {
+  const tried = [];
+  const r = await pickRelay(
+    [{ url: 'http://lan', label: '局域网', timeout: 1500 }, { url: 'https://pub', label: '公网', timeout: 8000 }],
+    async (c) => { tried.push(c.url); return { status: 200 }; },
+  );
+  assert.equal(r.url, 'http://lan');
+  assert.equal(r.label, '局域网');
+  assert.deepEqual(tried, ['http://lan']);
+});
+
+test('局域网连不上就退到公网，并记下局域网的错', async () => {
+  const r = await pickRelay(
+    [{ url: 'http://lan', label: '局域网' }, { url: 'https://pub', label: '公网' }],
+    async (c) => { if (c.url === 'http://lan') throw new Error('timeout'); return { status: 200 }; },
+  );
+  assert.equal(r.url, 'https://pub');
+  assert.equal(r.res.status, 200);
+  assert.deepEqual(r.errors, ['局域网：timeout']);
+});
+
+test('都连不上时 url 为空，错误逐个列出', async () => {
+  const r = await pickRelay(
+    [{ url: 'http://lan', label: '局域网' }, { url: 'https://pub', label: '公网' }],
+    async () => { throw new Error('断网'); },
+  );
+  assert.equal(r.url, null);
+  assert.deepEqual(r.errors, ['局域网：断网', '公网：断网']);
+});
+
+test('没配局域网地址时跳过空项', async () => {
+  const r = await pickRelay([{ url: '', label: '局域网' }, { url: 'https://pub', label: '公网' }], async () => ({ status: 200 }));
+  assert.equal(r.url, 'https://pub');
+  assert.deepEqual(r.errors, []);
 });
 
 await Promise.all(pending);

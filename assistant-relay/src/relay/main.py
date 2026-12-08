@@ -1,4 +1,4 @@
-"""启动中转站：127.0.0.1:8787（给隧道）+ 127.0.0.1:8788（眼镜能力 MCP，只给本机 Harness）。"""
+"""启动中转站：RELAY_HOST:8787（默认 127.0.0.1 只给隧道；0.0.0.0 时局域网也能直连）+ 127.0.0.1:8788（眼镜能力 MCP，只给本机 Harness）。"""
 import asyncio
 import logging
 
@@ -10,11 +10,15 @@ from .glasses_mcp import serve as serve_mcp
 from .harness_brain import HarnessBrain
 
 
+def relay_server_config(settings: Settings, app) -> uvicorn.Config:
+    return uvicorn.Config(app, host=settings.relay_host, port=settings.relay_port, log_level="info")
+
+
 async def _main() -> None:
     settings = Settings()
     brain = HarnessBrain(settings)
     app = create_app(settings, brain)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=settings.relay_port, log_level="info"))
+    server = uvicorn.Server(relay_server_config(settings, app))
     try:
         await asyncio.gather(server.serve(), serve_mcp(settings.mcp_port))
     finally:

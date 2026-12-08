@@ -7,10 +7,13 @@
 <script setup>
 // DeepSeek 助手：说话 → 系统识别 → Mac mini 上的 Harness → 镜片显示 + 系统声音播报。
 // 交互逻辑都在 lib/flow.js（node 测试覆盖），这里只负责把 effects 落到运行时 API。
-import { RELAY_URL, RELAY_TOKEN } from '../../lib/config.js';
+import { RELAY_URL, RELAY_LAN_URL, RELAY_TOKEN } from '../../lib/config.js';
 import { createFlow } from '../../lib/flow.js';
 import { createParser } from '../../lib/sse.js';
 import { createSpeechQueue } from '../../lib/speech-queue.js';
+import { pickRelay } from '../../lib/relay-pick.js';
+
+const LAN_PROBE_MS = 1500;
 
 const ASK_TIMEOUT_MS = 130000;
 const SWIPE_CODES = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -161,15 +164,23 @@ export default {
 
   // ---------- 连接 ----------
   async checkHealth() {
-    try {
-      const res = await fetch(RELAY_URL + '/v1/health', { headers: authHeaders(), timeout: 8000 });
-      if (res.status === 401) return this.setConnection('口令不对');
-      if (!res.ok) return this.setConnection('连不上 Mac mini（HTTP ' + res.status + '）');
-      await res.json();
-      this.setConnection('● 已连接');
-    } catch (e) {
-      this.setConnection('连不上 Mac mini：' + describe(e));
-    }
+    const picked = await pickRelay(
+      [
+        { url: RELAY_LAN_URL, label: '局域网', timeout: LAN_PROBE_MS },
+        { url: RELAY_URL, label: '公网', timeout: 8000 },
+      ],
+      (c) => fetch(c.url + '/v1/health', { headers: authHeaders(), timeout: c.timeout }),
+    );
+    if (!picked.url) return this.setConnection('连不上 Mac mini：' + picked.errors.join('；'));
+    this.relayUrl = picked.url;
+    const res = picked.res;
+    if (res.status === 401) return this.setConnection('口令不对');
+    if (!res.ok) return this.setConnection('连不上 Mac mini（' + picked.label + ' HTTP ' + res.status + '）');
+    this.setConnection('● 已连接（' + picked.label + '）');
+  },
+
+  relay() {
+    return this.relayUrl || RELAY_URL;
   },
 
   setConnection(text) {
@@ -178,7 +189,7 @@ export default {
 
   async post(path, body) {
     try {
-      await fetch(RELAY_URL + path, {
+      await fetch(this.relay() + path, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body),
@@ -269,7 +280,7 @@ export default {
     if (controller.signal.aborted) return;
     const body = location ? { text, location } : { text };
     try {
-      const res = await fetch(RELAY_URL + '/v1/ask', {
+      const res = await fetch(this.relay() + '/v1/ask', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body),
@@ -291,7 +302,10 @@ export default {
       }
       parser.end();
     } catch (e) {
-      if (!controller.signal.aborted) this.dispatch({ type: 'netError', message: '连不上 Mac mini：' + describe(e) });
+      if (!controller.signal.aborted) {
+        this.dispatch({ type: 'netError', message: '连不上 Mac mini：' + describe(e) });
+        this.checkHealth(); // 可能离开了局域网，重新选地址
+      }
     } finally {
       if (this.askController === controller) this.askController = null;
     }
