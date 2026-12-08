@@ -169,7 +169,12 @@ export default {
         { url: RELAY_LAN_URL, label: '局域网', timeout: LAN_PROBE_MS },
         { url: RELAY_URL, label: '公网', timeout: 8000 },
       ],
-      (c) => fetch(c.url + '/v1/health', { headers: authHeaders(), timeout: c.timeout }),
+      async (c) => {
+        const res = await fetch(c.url + '/v1/health', { headers: authHeaders(), timeout: c.timeout });
+        // 401 说明连到了，只是口令不对；其它非 200（如 404）当作这条路不通，换下一条
+        if (!res.ok && res.status !== 401) throw new Error('HTTP ' + res.status);
+        return res;
+      },
     );
     if (!picked.url) return this.setConnection('连不上 Mac mini：' + picked.errors.join('；'));
     this.relayUrl = picked.url;

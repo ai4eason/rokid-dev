@@ -221,3 +221,40 @@ async def test_access_log_has_time_path_status_and_user_agent(tmp_path, caplog):
     assert "GET /v1/health 200" in lines[0]
     assert "RokidGlasses/2" in lines[0]
     assert TOKEN not in lines[0]  # 不记口令
+
+
+async def raw_get(app, target: str):
+    """直接按 ASGI 发一个请求，target 原样当请求行里的地址（httpx 发不出绝对地址写法）。"""
+    path = target.encode()
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+        "scheme": "http", "path": target, "raw_path": path, "query_string": b"", "root_path": "",
+        "headers": [(b"host", b"192.168.31.120:8787"), (b"authorization", AUTH["Authorization"].encode())],
+        "client": ("192.168.31.112", 1), "server": ("192.168.31.120", 8787),
+    }
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+    status = next(m["status"] for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, body
+
+
+async def test_absolute_form_target_from_glasses_is_routed(tmp_path):
+    # 眼镜在局域网直连时，请求行写的是完整网址：GET http://192.168.31.120:8787/v1/health
+    app = create_app(make_settings(tmp_path), FakeBrain())
+    status, body = await raw_get(app, "http://192.168.31.120:8787/v1/health")
+    assert status == 200, body
+    assert json.loads(body)["ok"] is True
+
+
+async def test_normal_target_still_routed(tmp_path):
+    app = create_app(make_settings(tmp_path), FakeBrain())
+    status, _ = await raw_get(app, "/v1/health")
+    assert status == 200

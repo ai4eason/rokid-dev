@@ -4,6 +4,7 @@ import contextlib
 import hmac
 import logging
 import time
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -42,6 +43,19 @@ class ConfirmBody(BaseModel):
 _access = logging.getLogger("relay.access")
 
 
+def origin_form(scope: dict) -> dict:
+    """眼镜在局域网直连时请求行写完整网址（GET http://host:port/v1/health），改回只有路径的写法再路由。"""
+    path = scope.get("path") or ""
+    if not path.startswith(("http://", "https://")):
+        return scope
+    parts = urlsplit(path)
+    new_path = parts.path or "/"
+    scope = dict(scope, path=new_path, raw_path=new_path.encode())
+    if parts.query and not scope.get("query_string"):
+        scope["query_string"] = parts.query.encode()
+    return scope
+
+
 class AccessLog:
     """纯 ASGI 访问日志：方法、路径、状态码、耗时、User-Agent（不记口令），流式响应也不受影响。"""
 
@@ -51,6 +65,7 @@ class AccessLog:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        scope = origin_form(scope)
         start = time.monotonic()
         status = {"code": 0}
 
