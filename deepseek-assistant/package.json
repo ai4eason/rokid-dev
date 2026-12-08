@@ -1,0 +1,7 @@
+{
+  "name": "deepseek-assistant",
+  "version": "0.1.0",
+  "description": "Rokid 眼镜上的 DeepSeek 个人助手（大脑是 Mac mini 上的 DeepSeek Harness）",
+  "main": "app.js",
+  "dependencies": {}
+}

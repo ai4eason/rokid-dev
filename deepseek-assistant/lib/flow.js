@@ -151,13 +151,13 @@ function onEvent(s, ev, now) {
       s.mode = 'confirming';
       s.confirm = { id: ev.id, summary: ev.summary };
       s.deadline = now + CONFIRM_MS;
-      return [{ type: 'speak', text: `要做：${ev.summary}。单击确认，下滑取消` }];
+      return [{ type: 'speak', text: `要做：${ev.summary}。单击确认，滑动取消` }];
     case 'navigate':
       s.back = s.answer ? 'answering' : 'thinking';
       s.mode = 'navigating-confirm';
       s.nav = { destination: ev.destination, travel_mode: ev.travel_mode, name: ev.name };
       s.deadline = now + CONFIRM_MS;
-      return [{ type: 'speak', text: `导航去${ev.name}？单击开始，下滑取消` }];
+      return [{ type: 'speak', text: `导航去${ev.name}？单击开始，滑动取消` }];
     default:
       return [];
   }
