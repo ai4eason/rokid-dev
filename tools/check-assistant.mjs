@@ -126,6 +126,16 @@ test('多步回答（先说「我查一下」再查工具）不会重复念', ()
   assert.deepEqual([...a, ...b, ...c].map((e) => e.text), ['我查一下。', '附近有两家。']);
 });
 
+test('Harness 按步推整段（第二段带换行）也不重复念', () => {
+  const f = createFlow();
+  f.reduce({ type: 'tap' });
+  f.reduce({ type: 'heard', text: '附近咖啡' });
+  const a = f.reduce({ type: 'event', event: { type: 'delta', text: '我查一下' } });
+  const b = f.reduce({ type: 'event', event: { type: 'delta', text: '\n附近有两家。第一家近' } });
+  const c = f.reduce({ type: 'event', event: { type: 'done', text: '附近有两家。第一家近' } });
+  assert.deepEqual([...a, ...b, ...c].map((e) => e.text), ['我查一下', '附近有两家。', '第一家近']);
+});
+
 test('回答中单击打断', () => {
   const f = createFlow();
   f.reduce({ type: 'tap' });

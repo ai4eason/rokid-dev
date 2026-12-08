@@ -33,8 +33,7 @@ async def test_notifications_to_events(tmp_path):
         events.delta("我查一下。"),
         events.status("正在用眼镜…"),
         events.status("正在用高德地图…"),
-        events.delta("附近有"),
-        events.delta("两家。"),
+        events.delta("\n附近有两家。"),
     ]
 
 
@@ -158,3 +157,37 @@ async def test_overlapping_ask_rejected_while_previous_still_running(tmp_path):
     await asyncio.sleep(0.1)
     reply, _ = await ask(brain, "三")
     assert reply == "附近有两家。"
+
+
+REAL = Path(__file__).parent / "fixtures" / "real_amap.jsonl"
+
+
+def _real_fixture(tmp_path) -> tuple[str, str]:
+    """真实录音（Mac mini，2026-12-08）：会话名换成 S，最终回答取最后一条消息的文字。"""
+    text = REAL.read_text().replace('"record-1"', '"S"')
+    path = tmp_path / "real.jsonl"
+    path.write_text(text)
+    final = ""
+    for line in text.splitlines():
+        event = json.loads(line)["payload"].get("event") or {}
+        if event.get("type") == "assistant/message":
+            final = "".join(b["text"] for b in event["data"]["message"]["content"] if b.get("type") == "text")
+    return str(path), final
+
+
+async def test_real_recording_streams_each_step_text(tmp_path):
+    path, final = _real_fixture(tmp_path)
+    brain, _ = make_brain(tmp_path, FakeHarness(path, reply=final))
+    reply, sent = await ask(brain)
+    assert reply == final
+    assert sent == [
+        events.delta("我查一下。"),
+        events.status("正在用高德地图…"),  # 连着 12 次高德调用只提示一次
+        events.delta("\n" + final),          # 第二段起前面加换行，眼镜按句切
+    ]
+
+
+def test_builtin_tool_labels():
+    assert tool_label("list_mcp_resources") == "工具"
+    assert tool_label("read_mcp_resource") == "工具"
+    assert tool_label("mcp__weather__now") == "weather"

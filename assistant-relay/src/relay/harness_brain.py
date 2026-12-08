@@ -19,13 +19,24 @@ PROMPT = (Path(__file__).parent / "prompt.md").read_text(encoding="utf-8")
 TIME_ZONE = "Asia/Shanghai"
 
 _LABELS = {"mcp__amap__": "高德地图", "mcp__memory__": "记忆", "mcp__glasses__": "眼镜"}
+_BUILTIN = {"list_mcp_resources", "read_mcp_resource", "list_mcp_resource_templates"}
 
 
 def tool_label(name: str) -> str:
     for prefix, label in _LABELS.items():
         if name.startswith(prefix):
             return label
+    if name in _BUILTIN:
+        return "工具"
+    if name.startswith("mcp__"):
+        return name.split("__")[1]
     return name
+
+
+def message_text(data: dict) -> str:
+    """assistant/message 里给用户看的文字（不含思考和工具调用）。"""
+    content = (data.get("message") or {}).get("content") or []
+    return "".join(b.get("text") or "" for b in content if isinstance(b, dict) and b.get("type") == "text")
 
 
 def default_factory(settings: Settings, patch: Path):
@@ -119,23 +130,31 @@ class HarnessBrain:
         session = self._session
         prompt = f"{PROMPT}\n\n用户：{text}" if self._fresh else text
 
+        # Harness 不推逐字片段，每一步说完才给一条 assistant/message：按步推整段文字。
+        said = {"any": False, "status": None}
+
         def on_note(note) -> None:
             if note.method != "session.event" or note.payload.get("sessionId") != session.id:
                 return
             event = note.payload.get("event") or {}
             data = event.get("data") or {}
-            if event.get("type") == "assistant/chunk":
-                chunk = data.get("chunk") or {}
-                if chunk.get("type") == "text-delta" and chunk.get("text"):
-                    ctx.emit(events.delta(chunk["text"]))
+            if event.get("type") == "assistant/message":
+                text = message_text(data).strip()
+                if text:
+                    ctx.emit(events.delta(("\n" if said["any"] else "") + text))
+                    said["any"] = True
+                    said["status"] = None
             elif event.get("type") == "tool/call" and data.get("name"):
-                ctx.emit(events.status(f"正在用{tool_label(data['name'])}…"))
+                status = f"正在用{tool_label(data['name'])}…"
+                if status != said["status"]:
+                    ctx.emit(events.status(status))
+                    said["status"] = status
 
         result = session.run(prompt, on_notification=on_note, time_zone=TIME_ZONE)
         self._fresh = False
         if result.finish_reason == "error":
             raise RuntimeError("Harness 这次出错了")
-        return result.final_response or ""
+        return (result.final_response or "").strip()
 
     async def new_topic(self) -> None:
         def work():
