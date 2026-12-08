@@ -19,3 +19,4 @@ class Settings(BaseSettings):
     mcp_port: int = 8788
     node_bin: Path | None = None  # Mac mini 上 node 与 mcp-server-memory 所在目录
     relay_port: int = 8787
+    permission_mode: str = "read-only"  # Harness 沙箱：read-only / workspace-write

@@ -29,6 +29,22 @@ if [[ "${AMAP_FROM_STDIN:-0}" == 1 ]]; then
 fi
 grep -q "^DEEPSEEK_API_KEY=." $ENV && echo "DeepSeek Key：已就绪" || echo "DeepSeek Key：还没写入"
 
+# Node（给记忆 MCP 用）：官方包，校验 SHA256 后解压到 ~/assistant/node
+NODE_VER=v26.14.0
+NODE_PKG=node-$NODE_VER-darwin-arm64
+if [[ ! -x $A/node/bin/node ]]; then
+  mkdir -p $A/dl && cd $A/dl
+  [[ -f $NODE_PKG.tar.xz ]] || curl -fsSLO https://nodejs.org/dist/$NODE_VER/$NODE_PKG.tar.xz
+  curl -fsSL -o SHASUMS256.txt https://nodejs.org/dist/$NODE_VER/SHASUMS256.txt
+  grep " $NODE_PKG.tar.xz\$" SHASUMS256.txt | shasum -a 256 -c - >/dev/null
+  rm -rf $NODE_PKG && tar -xJf $NODE_PKG.tar.xz && rm -rf $A/node && mv $NODE_PKG $A/node
+  echo "已装 Node $NODE_VER"
+fi
+if [[ ! -e $A/node/bin/mcp-server-memory ]]; then
+  PATH=$A/node/bin:/usr/bin:/bin npm install -g --prefix $A/node --no-fund --no-audit -s @modelcontextprotocol/server-memory@2026.7.4
+  echo "已装记忆 MCP"
+fi
+
 cd $A/relay && ~/.local/bin/uv sync --frozen --no-dev -q
 
 for name in assistant-relay assistant-tunnel; do
@@ -36,6 +52,8 @@ for name in assistant-relay assistant-tunnel; do
   plist=~/Library/LaunchAgents/com.opcx.$name.plist
   sed "s#__HOME__#$HOME#g" $A/relay/deploy/com.opcx.$name.plist > $plist
   launchctl bootout gui/$(id -u)/com.opcx.$name 2>/dev/null || true
-  launchctl bootstrap gui/$(id -u) $plist
+  # bootout 是异步的，紧接着 bootstrap 会报 5: Input/output error，重试几次
+  for i in {1..10}; do launchctl bootstrap gui/$(id -u) $plist 2>/dev/null && break; sleep 1; done
+  launchctl print gui/$(id -u)/com.opcx.$name >/dev/null
   echo "已启动 com.opcx.$name"
 done

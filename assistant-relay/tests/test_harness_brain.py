@@ -73,6 +73,7 @@ async def test_restart_resumes_saved_session(tmp_path):
     brain2 = HarnessBrain(s, factory=lambda settings, patch: fake2)
     await ask(brain2, "还记得吗")
     assert fake2.resumed == [sid]
+    assert fake2.resume_options == [{"permission_mode": "read-only"}]  # 续上的会话也换成当前权限
     assert fake2.runs[0][0] == sid
     assert fake2.runs[0][1] == "还记得吗"  # 续上的会话不再加人设
 
@@ -191,3 +192,11 @@ def test_builtin_tool_labels():
     assert tool_label("list_mcp_resources") == "工具"
     assert tool_label("read_mcp_resource") == "工具"
     assert tool_label("mcp__weather__now") == "weather"
+
+
+def test_default_factory_uses_read_only_permission(tmp_path):
+    from relay.harness_brain import default_factory
+    s = make_settings(tmp_path)
+    assert s.permission_mode == "read-only"
+    h = default_factory(s, tmp_path / "p.yml")
+    assert h.config.env["DSH_PERMISSION_MODE"] == "read-only"

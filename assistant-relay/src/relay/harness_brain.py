@@ -42,7 +42,7 @@ def message_text(data: dict) -> str:
 def default_factory(settings: Settings, patch: Path):
     from deepseek_harness import DeepSeekHarness
 
-    env = {"DSH_PERMISSION_MODE": "workspace-write"}
+    env = {"DSH_PERMISSION_MODE": settings.permission_mode}
     if settings.node_bin:
         env["PATH"] = f"{settings.node_bin}:/usr/bin:/bin:/usr/sbin:/sbin"
     return DeepSeekHarness(
@@ -87,7 +87,7 @@ class HarnessBrain:
             self._new_session()
             return
         try:
-            self._session = self._harness.resume_session(saved)
+            self._session = self._harness.resume_session(saved, {"permission_mode": self.settings.permission_mode})
             self._fresh = False
         except Exception:  # noqa: BLE001
             log.exception("恢复会话 %s 失败，开新会话", saved)

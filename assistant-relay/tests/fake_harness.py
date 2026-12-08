@@ -63,6 +63,7 @@ class FakeHarness:
         self.runs: list = []
         self.started = 0
         self.resumed: list = []
+        self.resume_options: list = []
         self.closed = False
         self.before_finish = None
 
@@ -76,6 +77,7 @@ class FakeHarness:
         if self.resume_fails:
             raise RuntimeError("missing session")
         self.resumed.append(session_id)
+        self.resume_options.append(options)
         return FakeSession(self, session_id)
 
     def close(self):
