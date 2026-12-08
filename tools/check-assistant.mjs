@@ -153,7 +153,7 @@ test('确认：播报并等单击', () => {
   const f = createFlow();
   const fx = toConfirm(f);
   assert.equal(f.state.mode, 'confirming');
-  assert.deepEqual(fx, [{ type: 'speak', text: '要做：发邮件给老王。单击确认，下滑取消' }]);
+  assert.deepEqual(fx, [{ type: 'speak', text: '要做：发邮件给老王。单击确认，滑动取消' }]);
   assert.deepEqual(f.reduce({ type: 'tap' }), [{ type: 'sendConfirm', id: 'c1', approve: true }]);
   assert.equal(f.state.mode, 'thinking');
 });
@@ -188,7 +188,7 @@ test('导航：单击开始', () => {
   f.reduce({ type: 'event', event: { type: 'delta', text: '好的' } });
   const fx = f.reduce({ type: 'event', now: 0, event: NAV });
   assert.equal(f.state.mode, 'navigating-confirm');
-  assert.deepEqual(fx, [{ type: 'speak', text: '导航去断桥？单击开始，下滑取消' }]);
+  assert.deepEqual(fx, [{ type: 'speak', text: '导航去断桥？单击开始，滑动取消' }]);
   assert.deepEqual(f.reduce({ type: 'tap' }),
     [{ type: 'startNavigation', destination: NAV.destination, travel_mode: 'walking', name: '断桥' }]);
   assert.equal(f.state.mode, 'answering');

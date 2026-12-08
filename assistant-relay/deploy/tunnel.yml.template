@@ -1,0 +1,9 @@
+# 眼镜 DeepSeek 助手的独立隧道。和 ~/.remote-access 里的 SSH 隧道互不相干。
+tunnel: __TUNNEL_ID__
+credentials-file: __HOME__/assistant/tunnel/__TUNNEL_ID__.json
+protocol: http2
+ingress:
+  - hostname: glass.llamaindex.chat
+    service: http://127.0.0.1:8787
+  # 兜底：别的一律 404，眼镜能力 MCP（8788）不对外
+  - service: http_status:404
