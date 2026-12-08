@@ -201,7 +201,15 @@ export default {
         }
         if (!this.unloaded) this.setData({ question: finalText + interim });
       };
-      rec.onerror = finish;
+      rec.onerror = (event) => {
+        // 电脑预览里没有真语音：识别直接报错时，显示打字输入框代替
+        const code = event && event.error;
+        if (code && code !== 'no-speech' && code !== 'aborted' && !this.debug) {
+          this.debug = true;
+          if (!this.unloaded) this.setData({ debug: true });
+        }
+        finish();
+      };
       rec.onend = finish;
       this.recognition = rec;
       rec.start();
@@ -427,7 +435,8 @@ export default {
 .hint {
   color: rgba(64, 255, 94, 0.48);
   font-size: 12px;
-  margin-top: 6px;
+  margin-top: auto;
+  padding-top: 6px;
   text-align: center;
 }
 </style>
