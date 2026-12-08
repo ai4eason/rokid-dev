@@ -56,6 +56,12 @@ aix check ./dodge-blocks
 
 Rokid AI App → 设置 → 开发者选项 → AIUI → 更新眼镜资源包，等「智能体资源包下载成功」，对眼镜说「打开躲方块」。
 
+### 手机插着电脑（USB 调试）时，Claude 可以代点（2026-12-08 验证）
+
+- 手机：vivo V2227A（Android 13），Rokid AI 包名 `com.rokid.sprite.aiapp`。`adb devices` 能看到它才行。
+- `adb shell monkey -p com.rokid.sprite.aiapp -c android.intent.category.LAUNCHER 1` 把 App 调到前台（之前停在「开发者」页的话会回到那页），`uiautomator dump` 找「Update glasses resources」的坐标再 `input tap`。结果提示是一闪而过的 toast，截不到，以用户看到的为准。
+- 2026-12-08 已在这台 vivo 上给 Rokid AI 设好：后台耗电管理 →「允许后台高耗电」、自启动打开、最近任务里锁定。之前被 `com.vivo.abe`（vivo 后台管理）反复杀掉；手机还开着「省电」模式。查被杀原因：`adb shell dumpsys activity exit-info com.rokid.sprite.aiapp`。
+
 ## 有开发线时
 
 `aix install ./dodge-blocks` 直接经 ADB 装到眼镜，可跳过 1～3 步（只在这副眼镜上有效）。要专用开发线，二代能用哪根官方没说，见 `docs/开发线-调研.md`。
