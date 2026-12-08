@@ -17,4 +17,5 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     amap_key: str = ""
     mcp_port: int = 8788
+    node_bin: Path | None = None  # Mac mini 上 node 与 mcp-server-memory 所在目录
     relay_port: int = 8787
